@@ -96,11 +96,11 @@ jobs:
           Source commit: $($info.sourceCommit)
           "@ | Set-Content dist/release-notes.md -Encoding utf8
           $assets = @("dist/glide-aholic-$env:RELEASE_VERSION-windows.zip", "dist/glide-aholic-$env:RELEASE_VERSION-source.zip", "dist/glide-aholic-$env:RELEASE_VERSION-SHA256SUMS.txt")
-          $existingText = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft,targetCommitish 2>$null
+          $existingText = gh release view $tag --repo $env:GITHUB_REPOSITORY --json databaseId,isDraft,targetCommitish 2>$null
           if ($LASTEXITCODE -eq 0) {
             $existing = $existingText | ConvertFrom-Json
             if (!$existing.isDraft -or $existing.targetCommitish -ne $info.sourceCommit) { throw 'Existing release is not this review draft' }
-            $remote = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
+            $remote = gh api "repos/$env:GITHUB_REPOSITORY/releases/$($existing.databaseId)" | ConvertFrom-Json
             $expected = @{}
             foreach ($path in $assets) { $file = Get-Item -LiteralPath $path; $expected[$file.Name] = $file.Length }
             if (@($remote.assets).Count -ne $expected.Count) { throw 'Unexpected draft assets' }
@@ -157,7 +157,9 @@ jobs:
           .\release.ps1 -Version $env:RELEASE_VERSION -VerifyPackages
           if ($LASTEXITCODE) { throw 'Finished-package verification failed' }
           $tag = 'v' + $env:RELEASE_VERSION
-          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
+          $releaseId = gh release view $tag --repo $env:GITHUB_REPOSITORY --json databaseId --jq .databaseId
+          if ($LASTEXITCODE -or $releaseId -notmatch '^\d+$') { throw 'Cannot identify the review draft' }
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$releaseId" | ConvertFrom-Json
           $info = Get-Content dist/build-info.json -Raw | ConvertFrom-Json
           if ($LASTEXITCODE -or !$release.draft -or $release.target_commitish -ne $info.sourceCommit) { throw 'Draft does not identify the tested candidate' }
           $expected = @{}
