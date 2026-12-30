@@ -8,12 +8,10 @@ if /I not "%CONFIG%"=="Debug" if /I not "%CONFIG%"=="Release" exit /b 2
 if /I not "%PLATFORM%"=="x64" if /I not "%PLATFORM%"=="Win32" exit /b 2
 set "MSBUILD="
 if exist "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" (
-  for /f "usebackq delims=" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.v141.x86.x64 -find MSBuild\**\Bin\MSBuild.exe`) do if not defined MSBUILD set "MSBUILD=%%I"
+  for /f "usebackq delims=" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -version "[17.0,18.0)" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find MSBuild\Current\Bin\MSBuild.exe`) do if not defined MSBUILD set "MSBUILD=%%I"
 )
-if not defined MSBUILD set "MSBUILD=%ProgramFiles(x86)%\Microsoft Visual Studio\2017\BuildTools\MSBuild\15.0\Bin\MSBuild.exe"
-if not exist "%MSBUILD%" set "MSBUILD=%ProgramFiles(x86)%\Microsoft Visual Studio\2017\Community\MSBuild\15.0\Bin\MSBuild.exe"
-if not exist "%MSBUILD%" (
-  echo Visual Studio 2017 with the v141 C++ toolset is required.
+if not defined MSBUILD (
+  echo Visual Studio 2022 with the v143 C++ toolset and Windows SDK 10.0.17763.0 is required.
   exit /b 1
 )
 rem Build product projects.
@@ -27,11 +25,11 @@ exit /b %ERRORLEVEL%
 
 :products
 for %%P in (client launcher accounts catalog server) do (
-  "%MSBUILD%" "%~dp0%%P\%%P.vcxproj" /t:Build /m:2 /nologo /verbosity:minimal /p:Configuration=%CONFIG% /p:Platform=%~1
+  "%MSBUILD%" "%~dp0%%P\%%P.vcxproj" /t:Build /m:2 /nologo /verbosity:minimal /p:Configuration=%CONFIG% /p:Platform=%~1 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0.17763.0
   if errorlevel 1 exit /b 1
 )
 if /I "%~1"=="Win32" (
-  "%MSBUILD%" "%~dp0inject32\inject32.vcxproj" /t:Build /m:2 /nologo /verbosity:minimal /p:Configuration=%CONFIG% /p:Platform=Win32
+  "%MSBUILD%" "%~dp0inject32\inject32.vcxproj" /t:Build /m:2 /nologo /verbosity:minimal /p:Configuration=%CONFIG% /p:Platform=Win32 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0.17763.0
   if errorlevel 1 exit /b 1
 )
 exit /b 0

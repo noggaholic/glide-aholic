@@ -26,11 +26,11 @@ for its code.
 
 ## Microsoft runtime
 
-Windows Release binaries use the static Visual C++ runtime from the v141 toolset.
+Windows Release binaries use the static Visual C++ runtime from the v143 toolset.
 Microsoft's runtime remains subject to its own terms, rather than this project's
 GPL grant. The packages exclude the compiler, SDK and debug runtime files.
 See Microsoft's [redistribution documentation](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)
-and [Visual Studio 2017 redistribution list](https://learn.microsoft.com/en-us/visualstudio/releases/2017/2017-redistribution-vs).
+and [Visual Studio 2022 redistribution list](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution).
 
 ## Original game and middleware
 
