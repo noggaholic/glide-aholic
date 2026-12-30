@@ -47,9 +47,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           .\release.ps1 -Version $env:RELEASE_VERSION -StageOnly
           if ($LASTEXITCODE) { throw 'Release staging failed' }
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $compiler = & $vswhere -latest -products * -version '[17.0,18.0)' -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe' | Select-Object -First 1
-          if (!$compiler) { throw 'Cannot record the compiler version' }
+          $tools = (& msbuild client/client.vcxproj /nologo /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0.17763.0 -getProperty:VCToolsInstallDir).Trim()
+          if ($LASTEXITCODE -or !$tools) { throw 'Cannot identify the selected compiler toolset' }
+          $compiler = Join-Path $tools 'bin\Hostx64\x64\cl.exe'
+          if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Selected compiler is missing' }
           $env:GLIDE_COMPILER_VERSION = (Get-Item -LiteralPath $compiler).VersionInfo.FileVersion
           python scripts/release_workflow.py describe --version $env:RELEASE_VERSION
           if ($LASTEXITCODE) { throw 'Cannot bind the staged archives to their source' }
