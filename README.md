@@ -70,8 +70,8 @@ installation, even if they appear in the catalog.
   Build 49284 also needs compatible Coherent UI components.
 - A matching Glide data package in the installation, or an import pack to add with
   [`complete`](#missing-local-data).
-- To compile, Visual Studio 2017 Build Tools or a later Visual Studio installation
-  with MSVC v141 for x86/x64 and Windows SDK 10.0.17763.0. MinHook is included.
+- To compile, Visual Studio 2022 Build Tools or a Visual Studio 2022 installation
+  with MSVC v143 for x86/x64 and Windows SDK 10.0.17763.0. MinHook is included.
 
 Game files and import packs are supplied separately. Glide does not download them.
 
@@ -80,14 +80,12 @@ Game files and import packs are supplied separately. Glide does not download the
 Run the commands in PowerShell from the repository root. The example uses build
 204489. For another build, change `$build`, `$client` and the launcher path in step 5.
 
-### 1. Compile
+### 1. Download
 
-```powershell
-.\build.bat Release x64
-```
-
-This builds both Win32 and x64 programs. Keep `bin/Win32/Release/` and
-`bin/x64/Release/` together. Skip compilation when using the Windows binary package.
+Download `glide-aholic-<version>-windows.zip` from [Releases](https://github.com/noggaholic/glide-aholic/releases/latest)
+and extract it into a writable folder. Keep `bin/Win32/Release/` and
+`bin/x64/Release/` together. No compiler or Python installation is needed to run it.
+The source ZIP and GitHub's automatic source archives are for development.
 
 ### 2. Prepare data
 
@@ -278,6 +276,15 @@ and related messages.
 
 ## Development
 
+Install Visual Studio 2022 Build Tools with MSVC v143 for x86/x64 and Windows SDK
+10.0.17763.0, then compile from the repository root:
+
+```powershell
+.\build.bat Release x64
+```
+
+This builds both Win32 and x64 programs. Release programs use the static C++ runtime.
+
 Python is required for the quality tools and distribution checks.
 
 [`quality.ps1`](quality.ps1) runs clang-format and Cppcheck. Run `.\quality.ps1 -Install`
@@ -287,13 +294,20 @@ Subsequent checks use `.\quality.ps1`. Add `-FixFormat` to apply the
 
 [GitHub Actions](https://github.com/noggaholic/glide-aholic/actions/workflows/build.yml)
 runs formatting, static analysis, the distribution check and Release builds for
-Win32 and x64. CI uses v143 with the installed Windows SDK.
+Win32 and x64. CI and local builds use v143 and Windows SDK 10.0.17763.0.
 
 [`release.ps1`](release.ps1) builds source and Windows ZIPs in `dist/`, using
 [`release-files.txt`](release-files.txt) as the source inventory. Packaging requires
 current verification records for preparation, login, map entry and movement on all
 seven builds. [`scripts/check_distribution.py`](scripts/check_distribution.py)
 checks source files and finished ZIPs for stored instruction patterns.
+The release privacy check also inspects source files, binary strings, image metadata
+and ZIP contents. Debug symbols, local accounts, saves and game files are excluded.
+
+The Windows release workflow prepares a draft with the Windows ZIP, corresponding
+source ZIP and SHA-256 checksums. The same packages are tested with all seven builds
+before the finalize operation publishes them. `-StageOnly` prepares archives without
+claiming that native compatibility or publication approval has passed.
 
 ## Credits and license
 

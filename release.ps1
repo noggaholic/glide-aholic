@@ -5,7 +5,8 @@ param(
     [switch]$CheckOnly,
     [switch]$VerifyPackages,
     [switch]$RefreshVerification,
-    [switch]$Candidate
+    [switch]$Candidate,
+    [switch]$StageOnly
 )
 $ErrorActionPreference = 'Stop'
 $releaseRoot = $PSScriptRoot
@@ -14,10 +15,15 @@ function AssertInstructionData([string[]]$Packages = @()) {
     foreach ($package in $Packages) { $auditArguments += @('--zip', $package) }
     & python @auditArguments
     if ($LASTEXITCODE) { throw 'Publication blocked: instruction-pattern audit failed.' }
+    $privacyArguments = @((Join-Path $releaseRoot 'scripts/check_release_privacy.py'), '--source', $releaseRoot)
+    foreach ($package in $Packages) { $privacyArguments += @('--zip', $package) }
+    & python @privacyArguments
+    if ($LASTEXITCODE) { throw 'Publication blocked: release privacy audit failed.' }
 }
 AssertInstructionData
 if ($CheckOnly -and $VerifyPackages) { throw 'Choose input checking or finished-package verification' }
 if ($Candidate -and $Version -notmatch '-candidate(?:\.\d+)?$') { throw 'Local candidates require a -candidate version suffix' }
+if ($StageOnly -and ($Candidate -or $RefreshVerification)) { throw 'StageOnly cannot approve or refresh verification records' }
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 function FileHash([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
@@ -82,6 +88,7 @@ foreach ($releaseRelative in $releaseFiles) {
     }
 }
 $releaseProofPath = Join-Path $releaseRoot 'dist/release-verification.json'
+if (!$StageOnly) {
 if (!(Test-Path -LiteralPath $releaseProofPath -PathType Leaf)) {
     $releaseProblems.Add('Missing current seven-build verification: dist/release-verification.json')
 } else {
@@ -103,6 +110,9 @@ if (!(Test-Path -LiteralPath $releaseProofPath -PathType Leaf)) {
             }
         }
     }
+}
+} else {
+    $releaseProof = @{artifacts=@($releaseFiles | Where-Object { Test-Path -LiteralPath (Join-Path $releaseRoot $_) -PathType Leaf } | ForEach-Object { @{path=$_;sha256=(FileHash (Join-Path $releaseRoot $_))} })}
 }
 if ($releaseProblems.Count) {
     foreach ($releaseProblem in $releaseProblems) { Write-Output $releaseProblem }
@@ -139,7 +149,7 @@ foreach ($releasePath in $releaseTracked) {
         $releasePath -match '\.(?:pem|key|p12|pfx|dmp|pcap|pcapng|har|db|sqlite|sqlite3)$') {
         throw "Private configuration, credentials or local data cannot be packaged: $releasePath"
     }
-    if ($releasePath -notmatch '^(?:(?:common|builds|server|client|launcher|catalog|accounts|inject32|vendor|\.github)/|(?:scripts/check_distribution\.py|docs/assets/promo\.png|docs/protocol/(?:(?:README|encoding|transport)\.md|(?:14075|14422|14505|14812|49284|167409|204489)/(?:README\.md|(?:auth|game|sts)/(?:c2s|s2c)/[a-z0-9-]+\.md))|docs/screenshots/(?:14075|14422|14505|14812|49284|167409|204489)/(?:character-selection|in-game)\.png|quality\.ps1|\.clang-format|README\.md|LICENSE|THIRD_PARTY_NOTICES\.md|build\.bat|release\.ps1|release-files\.txt|glide\.props|GlideAholic\.sln|\.gitignore|\.gitattributes)$)') {
+    if ($releasePath -notmatch '^(?:(?:common|builds|server|client|launcher|catalog|accounts|inject32|vendor|\.github)/|(?:scripts/(?:check_distribution|check_release_privacy|release_workflow)\.py|docs/assets/promo\.png|docs/protocol/(?:(?:README|encoding|transport)\.md|(?:14075|14422|14505|14812|49284|167409|204489)/(?:README\.md|(?:auth|game|sts)/(?:c2s|s2c)/[a-z0-9-]+\.md))|docs/screenshots/(?:14075|14422|14505|14812|49284|167409|204489)/(?:character-selection|in-game)\.png|quality\.ps1|\.clang-format|README\.md|LICENSE|THIRD_PARTY_NOTICES\.md|build\.bat|release\.ps1|release-files\.txt|glide\.props|GlideAholic\.sln|\.gitignore|\.gitattributes)$)') {
         throw "Unapproved source path: $releasePath"
     }
     if ($releasePath -match '\.(?:exe|dll|dat|raw|compressed|bxml|enc|bin|pdb|zip)$' -or $releasePath -match '^(?:acceptance|research|runtime|state|data|tools|bin|build)/') {
@@ -162,7 +172,7 @@ if ($RefreshVerification) {
     $releaseProof | Add-Member -NotePropertyName sourceRefresh -NotePropertyValue @{at=[DateTime]::UtcNow.ToString('o');basis='Existing native evidence retained; binary hashes unchanged. This operation does not run native QA.'} -Force
     $releaseProof | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $releaseProofPath -Encoding UTF8
 }
-if (!$Candidate) {
+if (!$Candidate -and !$StageOnly) {
     $reviewPath = Join-Path $releaseRoot 'dist/publication-review.json'
     if (!(Test-Path -LiteralPath $reviewPath)) { throw 'Publication review is pending; provide the source-bound dist/publication-review.json record. Use a -candidate version and -Candidate only for local review.' }
     $review = Get-Content -LiteralPath $reviewPath -Raw | ConvertFrom-Json
@@ -172,8 +182,12 @@ if (!$Candidate) {
         if (!$item -or $item.status -cne 'approved' -or [string]::IsNullOrWhiteSpace($item.responsible) -or [string]::IsNullOrWhiteSpace($item.evidence)) { throw "Publication decision pending: $name" }
     }
 }
-if ($releaseProof.sourceSnapshot -cne $releaseSnapshot) { throw 'Source changed after verification; source snapshot does not match' }
-if ($CheckOnly) { Write-Output "Inputs and seven-build native evidence checked; finished ZIPs have NOT been verified: $releaseSnapshot"; exit 0 }
+if (!$StageOnly -and $releaseProof.sourceSnapshot -cne $releaseSnapshot) { throw 'Source changed after verification; source snapshot does not match' }
+if ($CheckOnly) {
+    if ($StageOnly) { Write-Output "Staging inputs checked; native verification and publication approval are still required: $releaseSnapshot" }
+    else { Write-Output "Inputs and seven-build native evidence checked; finished ZIPs have NOT been verified: $releaseSnapshot" }
+    exit 0
+}
 $releaseDist = Join-Path $releaseRoot 'dist'
 $releaseStage = Join-Path $releaseDist ('stage-' + [guid]::NewGuid().ToString('N'))
 $releaseBundle = Join-Path $releaseStage "glide-aholic-$Version"
@@ -211,8 +225,7 @@ $sourceHash = ''
 $sourceTemporary = Join-Path $releaseStage 'source.zip'
 WriteZip $sourceTemporary $releaseSourceBundle @($releaseTracked + @('SOURCE-SHA256SUMS.txt','SOURCE-SNAPSHOT.txt')) "glide-aholic-$Version/"
 $sourceHash = FileHash $sourceTemporary
-$status = if ($Candidate) { 'Local review candidate; publication is not approved.' } else { 'Publication review recorded separately.' }
-$sourceInstructions = "Corresponding source: glide-aholic-$Version-source.zip`nSHA256: $sourceHash`nObtain the source beside this Windows download, at no additional charge.`n$status`n"
+$sourceInstructions = "Corresponding source: glide-aholic-$Version-source.zip`nSHA256: $sourceHash`nObtain the source beside this Windows download, at no additional charge.`n"
 [IO.File]::WriteAllText((Join-Path $releaseBundle 'SOURCE.txt'), $sourceInstructions, [Text.UTF8Encoding]::new($false))
 $runtimeTemporary = Join-Path $releaseStage 'windows.zip'
 WriteZip $runtimeTemporary $releaseBundle @($releaseFiles.ToArray() + @('SHA256SUMS.txt','SOURCE.txt')) "glide-aholic-$Version/"
@@ -255,8 +268,7 @@ $runtimeExpected = @{}
 $runtimeLines = @()
 foreach ($file in $releaseFiles) { $hash = FileHash (Join-Path $releaseRoot $file); $runtimeExpected[$file]=$hash; $runtimeLines += "$hash  $file" }
 $runtimeExpected['SHA256SUMS.txt'] = TextHash (($runtimeLines -join "`r`n") + "`r`n")
-$status = if ($Candidate) { 'Local review candidate; publication is not approved.' } else { 'Publication review recorded separately.' }
-$sourceInstructions = "Corresponding source: glide-aholic-$Version-source.zip`nSHA256: $(FileHash $releaseSourceZip)`nObtain the source beside this Windows download, at no additional charge.`n$status`n"
+$sourceInstructions = "Corresponding source: glide-aholic-$Version-source.zip`nSHA256: $(FileHash $releaseSourceZip)`nObtain the source beside this Windows download, at no additional charge.`n"
 $runtimeExpected['SOURCE.txt'] = TextHash $sourceInstructions
 AssertZip $releaseZip $runtimeExpected "glide-aholic-$Version/"
 AssertInstructionData @($releaseSourceZip, $releaseZip)
@@ -265,3 +277,4 @@ if (!(Test-Path -LiteralPath $checksumPath)) { throw 'Missing completed package 
 $expectedChecksumLines = @($releaseZip,$releaseSourceZip) | ForEach-Object { "$(FileHash $_)  $(Split-Path -Leaf $_)" }
 if ((Get-Content -LiteralPath $checksumPath -Raw).Trim() -cne ($expectedChecksumLines -join "`r`n")) { throw 'Package checksum record mismatch' }
 Write-Output "Both finished ZIPs verified against their exact inventories and hashes: $Version"
+if ($StageOnly) { Write-Output 'Staged for review only. Native verification and publication approval are still required.' }

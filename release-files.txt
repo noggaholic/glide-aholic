@@ -1,6 +1,7 @@
 .clang-format
 .gitattributes
 .github/workflows/build.yml
+.github/workflows/release.yml
 .gitignore
 GlideAholic.sln
 LICENSE
@@ -2074,6 +2075,8 @@ quality.ps1
 release-files.txt
 release.ps1
 scripts/check_distribution.py
+scripts/check_release_privacy.py
+scripts/release_workflow.py
 server/server.cfg
 server/server.vcxproj
 server/src/auth_session.cpp

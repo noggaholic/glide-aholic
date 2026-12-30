@@ -1,0 +1,142 @@
+name: Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Prepare a draft or publish a verified draft
+        type: choice
+        options: [prepare, finalize]
+        default: prepare
+      version:
+        description: Version without the v prefix
+        required: true
+        default: '0.1.0'
+      candidate_run_id:
+        description: Successful prepare run ID (finalize only)
+        required: false
+      verification_json:
+        description: Native verification and publication approvals (finalize only)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: inputs.action == 'prepare'
+    uses: ./.github/workflows/build.yml
+    with:
+      release_version: ${{ inputs.version }}
+
+  draft:
+    if: inputs.action == 'prepare'
+    needs: build
+    runs-on: windows-2022
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ inputs.version }}
+          path: dist
+      - name: Attest the source and Windows archives
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*.zip
+      - name: Create the review draft
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RELEASE_VERSION -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') { throw 'Invalid version' }
+          $tag = 'v' + $env:RELEASE_VERSION
+          $info = Get-Content dist/build-info.json -Raw | ConvertFrom-Json
+          if ($info.sourceCommit -ne $env:GITHUB_SHA) { throw 'Candidate source commit differs' }
+          @"
+          Windows binaries for the seven client builds listed in the README.
+
+          Download the Windows ZIP, extract it, then follow Setup in README.md.
+          Game installations and prepared game data are supplied separately.
+          Combat remains experimental.
+
+          Native validation is pending. This draft must pass the finalize workflow before publication.
+          Candidate workflow run: $env:GITHUB_RUN_ID
+          Source commit: $env:GITHUB_SHA
+          "@ | Set-Content dist/release-notes.md -Encoding utf8
+          $assets = @("dist/glide-aholic-$env:RELEASE_VERSION-windows.zip", "dist/glide-aholic-$env:RELEASE_VERSION-source.zip", "dist/glide-aholic-$env:RELEASE_VERSION-SHA256SUMS.txt")
+          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --draft --title "Glide Aholic $tag" --notes-file dist/release-notes.md
+          if ($LASTEXITCODE) { throw 'Draft creation failed; existing releases are never replaced' }
+
+  finalize:
+    if: inputs.action == 'finalize'
+    runs-on: windows-2022
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_VERSION: ${{ inputs.version }}
+      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+      QA_REPORT_JSON: ${{ inputs.verification_json }}
+    steps:
+      - name: Identify the candidate source
+        id: candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CANDIDATE_RUN_ID -notmatch '^\d+$' -or $env:RELEASE_VERSION -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') { throw 'Invalid release inputs' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:CANDIDATE_RUN_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.conclusion -ne 'success' -or $run.event -ne 'workflow_dispatch' -or $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or $run.path -notin @('.github/workflows/release.yml','.github/workflows/build.yml')) { throw 'Untrusted or incomplete candidate run' }
+          "sha=$($run.head_sha)" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ steps.candidate.outputs.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ inputs.version }}
+          path: dist
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify the exact tested packages and draft
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE) { throw 'Candidate source must be merged into main before publication' }
+          python scripts/release_workflow.py bind --version $env:RELEASE_VERSION
+          if ($LASTEXITCODE) { throw 'Native verification or publication approval is incomplete' }
+          .\release.ps1 -Version $env:RELEASE_VERSION -VerifyPackages
+          if ($LASTEXITCODE) { throw 'Finished-package verification failed' }
+          $tag = 'v' + $env:RELEASE_VERSION
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
+          $info = Get-Content dist/build-info.json -Raw | ConvertFrom-Json
+          if ($LASTEXITCODE -or !$release.draft -or $release.target_commitish -ne $info.sourceCommit) { throw 'Draft does not identify the tested candidate' }
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --dir draft-check
+          if ($LASTEXITCODE) { throw 'Cannot inspect draft attachments' }
+          python scripts/release_workflow.py compare --version $env:RELEASE_VERSION --other draft-check
+          if ($LASTEXITCODE) { throw 'Draft attachments changed after testing' }
+      - name: Publish as the latest normal release
+        shell: pwsh
+        run: |
+          $tag = 'v' + $env:RELEASE_VERSION
+          @"
+          Windows binaries for client builds 14075, 14422, 14505, 14812, 49284, 167409 and 204489.
+
+          Download the Windows ZIP, extract it, then follow Setup in README.md. No compilation is required.
+          Supply a completed supported game installation separately. NEVER use ArenaNet credentials.
+
+          Includes the corresponding source archive and SHA-256 checksums. Combat remains experimental.
+          "@ | Set-Content dist/final-notes.md -Encoding utf8
+          gh release edit $tag --repo $env:GITHUB_REPOSITORY --draft=false --prerelease=false --latest --notes-file dist/final-notes.md
+          if ($LASTEXITCODE) { throw 'Publication failed' }

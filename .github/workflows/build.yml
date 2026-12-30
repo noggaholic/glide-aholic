@@ -4,6 +4,17 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: Optional version to stage release archives
+        required: false
+        default: ''
+  workflow_call:
+    inputs:
+      release_version:
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -17,11 +28,40 @@ jobs:
       - uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
       - name: Check distributable instruction data
         run: python scripts/check_distribution.py --source .
+      - name: Check release privacy
+        run: python scripts/check_release_privacy.py --source .
       - name: Install quality tools
         run: .\quality.ps1 -Install -FormatOnly
       - name: Check C and C++
         run: .\quality.ps1
       - name: Build Win32 products
-        run: msbuild GlideAholic.sln /m:2 /nologo /verbosity:minimal /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+        run: msbuild GlideAholic.sln /m:2 /nologo /verbosity:minimal /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0.17763.0
       - name: Build x64 products
-        run: msbuild GlideAholic.sln /m:2 /nologo /verbosity:minimal /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+        run: msbuild GlideAholic.sln /m:2 /nologo /verbosity:minimal /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0.17763.0
+      - name: Stage release archives
+        if: inputs.release_version != ''
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\release.ps1 -Version $env:RELEASE_VERSION -StageOnly
+          if ($LASTEXITCODE) { throw 'Release staging failed' }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $compiler = & $vswhere -latest -products * -version '[17.0,18.0)' -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\cl.exe' | Select-Object -First 1
+          if (!$compiler) { throw 'Cannot record the compiler version' }
+          $env:GLIDE_COMPILER_VERSION = (Get-Item -LiteralPath $compiler).VersionInfo.FileVersion
+          python scripts/release_workflow.py describe --version $env:RELEASE_VERSION
+          if ($LASTEXITCODE) { throw 'Cannot bind the staged archives to their source' }
+      - name: Store the release candidate
+        if: inputs.release_version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ inputs.release_version }}
+          path: |
+            dist/glide-aholic-${{ inputs.release_version }}-windows.zip
+            dist/glide-aholic-${{ inputs.release_version }}-source.zip
+            dist/glide-aholic-${{ inputs.release_version }}-SHA256SUMS.txt
+            dist/build-info.json
+          if-no-files-found: error
+          retention-days: 30
