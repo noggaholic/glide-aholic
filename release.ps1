@@ -70,9 +70,6 @@ $releaseFiles.Add('bin/Win32/Release/inject32.exe')
 foreach ($releaseDocument in @('LICENSE','THIRD_PARTY_NOTICES.md','README.md','docs/assets/promo.png','server/server.cfg','vendor/minhook/LICENSE.txt')) {
     $releaseFiles.Add($releaseDocument)
 }
-foreach ($releaseProtocolDocument in (Get-Content -LiteralPath (Join-Path $releaseRoot 'release-files.txt') | Where-Object { $_ -match '^docs/protocol/' })) {
-    $releaseFiles.Add($releaseProtocolDocument)
-}
 foreach ($releaseBuild in $releaseBuilds) {
     $releaseFiles.Add("docs/screenshots/$releaseBuild/character-selection.png")
     $releaseFiles.Add("docs/screenshots/$releaseBuild/in-game.png")
@@ -166,6 +163,14 @@ $releaseSourceBytes = [Text.Encoding]::UTF8.GetBytes(($releaseSourceLines -join 
 $releaseHasher = [Security.Cryptography.SHA256]::Create()
 try { $releaseSnapshot = ([BitConverter]::ToString($releaseHasher.ComputeHash($releaseSourceBytes))).Replace('-','').ToLowerInvariant() }
 finally { $releaseHasher.Dispose() }
+$releaseProtocolFiles = @('LICENSE') + @($releaseTracked | Where-Object { $_.StartsWith('docs/protocol/', [StringComparison]::Ordinal) })
+if ($releaseProtocolFiles -cnotcontains 'docs/protocol/README.md') { throw 'Protocol inventory omits its index' }
+$protocolExpected = @{}
+$protocolLines = foreach ($file in $releaseProtocolFiles) {
+    $name = $file -replace '^docs/protocol/', ''
+    $protocolExpected[$name] = $releaseSourceHashes[$file]
+    "$($releaseSourceHashes[$file])  $name"
+}
 if ($RefreshVerification) {
     $releaseProof.sourceSnapshot = $releaseSnapshot
     $releaseProof.artifacts = @($releaseFiles | ForEach-Object { @{path=$_;sha256=(FileHash (Join-Path $releaseRoot $_))} })
@@ -193,8 +198,9 @@ $releaseStage = Join-Path $releaseDist ('stage-' + [guid]::NewGuid().ToString('N
 $releaseBundle = Join-Path $releaseStage "glide-aholic-$Version"
 $releaseZip = Join-Path $releaseDist "glide-aholic-$Version-windows.zip"
 $releaseSourceZip = Join-Path $releaseDist "glide-aholic-$Version-source.zip"
+$releaseProtocolZip = Join-Path $releaseDist "glide-aholic-$Version-protocol.zip"
 $checksumPath = Join-Path $releaseDist "glide-aholic-$Version-SHA256SUMS.txt"
-if (!$VerifyPackages -and ((Test-Path -LiteralPath $releaseZip) -or (Test-Path -LiteralPath $releaseSourceZip) -or (Test-Path -LiteralPath $checksumPath))) { throw 'A package with this version already exists; existing packages are preserved' }
+if (!$VerifyPackages -and ((Test-Path -LiteralPath $releaseZip) -or (Test-Path -LiteralPath $releaseSourceZip) -or (Test-Path -LiteralPath $releaseProtocolZip) -or (Test-Path -LiteralPath $checksumPath))) { throw 'A package with this version already exists; existing packages are preserved' }
 if (!$VerifyPackages) {
 New-Item -ItemType Directory -Path $releaseBundle -Force | Out-Null
 foreach ($releaseRelative in $releaseFiles) {
@@ -229,6 +235,20 @@ $sourceInstructions = "Corresponding source: glide-aholic-$Version-source.zip`nS
 [IO.File]::WriteAllText((Join-Path $releaseBundle 'SOURCE.txt'), $sourceInstructions, [Text.UTF8Encoding]::new($false))
 $runtimeTemporary = Join-Path $releaseStage 'windows.zip'
 WriteZip $runtimeTemporary $releaseBundle @($releaseFiles.ToArray() + @('SHA256SUMS.txt','SOURCE.txt')) "glide-aholic-$Version/"
+$protocolBundle = Join-Path (Join-Path $releaseStage 'protocol') "glide-aholic-$Version-protocol"
+New-Item -ItemType Directory -Path $protocolBundle -Force | Out-Null
+foreach ($file in $releaseProtocolFiles) {
+    $name = $file -replace '^docs/protocol/', ''
+    $target = Join-Path $protocolBundle $name
+    New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $releaseRoot $file) -Destination $target
+    if ((FileHash $target) -cne $protocolExpected[$name]) { throw "Protocol source changed during packaging: $file" }
+}
+$protocolLines | Set-Content -LiteralPath (Join-Path $protocolBundle 'SHA256SUMS.txt') -Encoding ascii
+$protocolTemporary = Join-Path $releaseStage 'protocol.zip'
+$protocolNames = @($releaseProtocolFiles | ForEach-Object { $_ -replace '^docs/protocol/', '' }) + @('SHA256SUMS.txt')
+WriteZip $protocolTemporary $protocolBundle $protocolNames "glide-aholic-$Version-protocol/"
+$protocolExpected['SHA256SUMS.txt'] = FileHash (Join-Path $protocolBundle 'SHA256SUMS.txt')
 $sourceExpected = $releaseSourceHashes.Clone()
 $sourceExpected['SOURCE-SHA256SUMS.txt'] = FileHash (Join-Path $releaseSourceBundle 'SOURCE-SHA256SUMS.txt')
 $sourceExpected['SOURCE-SNAPSHOT.txt'] = FileHash (Join-Path $releaseSourceBundle 'SOURCE-SNAPSHOT.txt')
@@ -236,21 +256,23 @@ $runtimeExpected = @{}
 foreach ($file in @($releaseFiles.ToArray() + @('SHA256SUMS.txt','SOURCE.txt'))) { $runtimeExpected[$file] = FileHash (Join-Path $releaseBundle $file) }
 AssertZip $sourceTemporary $sourceExpected "glide-aholic-$Version/"
 AssertZip $runtimeTemporary $runtimeExpected "glide-aholic-$Version/"
-AssertInstructionData @($sourceTemporary, $runtimeTemporary)
+AssertZip $protocolTemporary $protocolExpected "glide-aholic-$Version-protocol/"
+AssertInstructionData @($sourceTemporary, $runtimeTemporary, $protocolTemporary)
 $created = @()
 try {
     Move-Item -LiteralPath $sourceTemporary -Destination $releaseSourceZip; $created += $releaseSourceZip
     Move-Item -LiteralPath $runtimeTemporary -Destination $releaseZip; $created += $releaseZip
+    Move-Item -LiteralPath $protocolTemporary -Destination $releaseProtocolZip; $created += $releaseProtocolZip
 } catch {
     foreach ($file in $created) { Remove-Item -LiteralPath $file }
     throw
 }
-$releasePackageHashes = foreach ($releasePackage in @($releaseZip,$releaseSourceZip)) {
+$releasePackageHashes = foreach ($releasePackage in @($releaseZip,$releaseSourceZip,$releaseProtocolZip)) {
     $releaseHash = (Get-FileHash -LiteralPath $releasePackage -Algorithm SHA256).Hash.ToLowerInvariant()
     "$releaseHash  $(Split-Path -Leaf $releasePackage)"
 }
 $releasePackageHashes | Set-Content -LiteralPath (Join-Path $releaseDist "glide-aholic-$Version-SHA256SUMS.txt") -Encoding ascii
-Write-Output "Created runtime and corresponding source packages for source snapshot $releaseSnapshot"
+Write-Output "Created Windows, source and protocol packages for source snapshot $releaseSnapshot"
 
 } # Package creation; the verification path below also works on existing ZIPs.
 $sourceExpected = $releaseSourceHashes.Clone()
@@ -271,10 +293,12 @@ $runtimeExpected['SHA256SUMS.txt'] = TextHash (($runtimeLines -join "`r`n") + "`
 $sourceInstructions = "Corresponding source: glide-aholic-$Version-source.zip`nSHA256: $(FileHash $releaseSourceZip)`nObtain the source beside this Windows download, at no additional charge.`n"
 $runtimeExpected['SOURCE.txt'] = TextHash $sourceInstructions
 AssertZip $releaseZip $runtimeExpected "glide-aholic-$Version/"
-AssertInstructionData @($releaseSourceZip, $releaseZip)
+$protocolExpected['SHA256SUMS.txt'] = TextHash (($protocolLines -join "`r`n") + "`r`n")
+AssertZip $releaseProtocolZip $protocolExpected "glide-aholic-$Version-protocol/"
+AssertInstructionData @($releaseSourceZip, $releaseZip, $releaseProtocolZip)
 $checksumPath = Join-Path $releaseDist "glide-aholic-$Version-SHA256SUMS.txt"
 if (!(Test-Path -LiteralPath $checksumPath)) { throw 'Missing completed package checksum record' }
-$expectedChecksumLines = @($releaseZip,$releaseSourceZip) | ForEach-Object { "$(FileHash $_)  $(Split-Path -Leaf $_)" }
+$expectedChecksumLines = @($releaseZip,$releaseSourceZip,$releaseProtocolZip) | ForEach-Object { "$(FileHash $_)  $(Split-Path -Leaf $_)" }
 if ((Get-Content -LiteralPath $checksumPath -Raw).Trim() -cne ($expectedChecksumLines -join "`r`n")) { throw 'Package checksum record mismatch' }
-Write-Output "Both finished ZIPs verified against their exact inventories and hashes: $Version"
+Write-Output "All three finished ZIPs verified against their exact inventories and hashes: $Version"
 if ($StageOnly) { Write-Output 'Staged for review only. Native verification and publication approval are still required.' }

@@ -12,6 +12,7 @@ from check_release_privacy import text_findings
 
 BUILDS = (14075, 14422, 14505, 14812, 49284, 167409, 204489)
 STEPS = ('prepared', 'started', 'login', 'enteredWorld', 'movement', 'jump')
+ARCHIVES = ('windows', 'source', 'protocol')
 
 
 def sha256(path):
@@ -28,8 +29,8 @@ def read_info(dist, version):
     info = json.loads((dist / 'build-info.json').read_text(encoding='utf-8'))
     if info['version'] != version or not re.fullmatch('[a-f0-9]{40}', info['sourceCommit']):
         raise ValueError('Unexpected candidate version or source commit')
-    for kind in ('windows', 'source'):
-        if sha256(dist / f'glide-aholic-{version}-{kind}.zip') != info[kind + 'ZipSha256']:
+    for kind in ARCHIVES:
+        if sha256(dist / f'glide-aholic-{version}-{kind}.zip') != info.get(kind + 'ZipSha256'):
             raise ValueError('Candidate archive SHA-256 differs')
     return info
 
@@ -45,9 +46,10 @@ def describe(dist, version):
     snapshot = record.removeprefix('Source snapshot SHA256: ')
     if not re.fullmatch('[a-f0-9]{64}', snapshot):
         raise ValueError('Invalid source snapshot')
-    info = {'format': 1, 'version': version, 'sourceCommit': commit, 'sourceSnapshot': snapshot,
+    info = {'format': 2, 'version': version, 'sourceCommit': commit, 'sourceSnapshot': snapshot,
             'windowsZipSha256': sha256(dist / f'glide-aholic-{version}-windows.zip'),
             'sourceZipSha256': sha256(dist / f'glide-aholic-{version}-source.zip'),
+            'protocolZipSha256': sha256(dist / f'glide-aholic-{version}-protocol.zip'),
             'toolset': 'v143', 'windowsSdk': '10.0.17763.0',
             'runnerImage': os.environ.get('ImageVersion', ''),
             'compilerVersion': os.environ.get('GLIDE_COMPILER_VERSION', '')}
@@ -60,7 +62,7 @@ def bind(dist, version):
     if not report_text or text_findings(report_text.encode('utf-8')):
         raise ValueError('Provide a verification record without private paths or credentials')
     report = json.loads(report_text)
-    for key in ('sourceCommit', 'windowsZipSha256', 'sourceZipSha256'):
+    for key in ('sourceCommit', *(kind + 'ZipSha256' for kind in ARCHIVES)):
         if report.get(key) != info[key]:
             raise ValueError('Native verification does not identify this exact candidate')
     rows = report.get('builds', [])
@@ -98,7 +100,8 @@ def bind(dist, version):
 
 def compare(dist, version, other):
     read_info(dist, version)
-    for name in (f'glide-aholic-{version}-windows.zip', f'glide-aholic-{version}-source.zip', f'glide-aholic-{version}-SHA256SUMS.txt'):
+    for suffix in (*ARCHIVES, 'SHA256SUMS'):
+        name = f'glide-aholic-{version}-{suffix}.{"txt" if suffix == "SHA256SUMS" else "zip"}'
         if sha256(dist / name) != sha256(other / name):
             raise ValueError('Draft attachment differs from the tested candidate: ' + name)
 

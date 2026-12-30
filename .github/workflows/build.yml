@@ -62,6 +62,7 @@ jobs:
           path: |
             dist/glide-aholic-${{ inputs.release_version }}-windows.zip
             dist/glide-aholic-${{ inputs.release_version }}-source.zip
+            dist/glide-aholic-${{ inputs.release_version }}-protocol.zip
             dist/glide-aholic-${{ inputs.release_version }}-SHA256SUMS.txt
             dist/build-info.json
           if-no-files-found: error
