@@ -11,7 +11,7 @@ on:
       version:
         description: Version without the v prefix
         required: true
-        default: '0.1.0'
+        default: '0.1.1'
       candidate_run_id:
         description: Successful candidate run to reuse, or the tested run to finalize
         required: false
@@ -68,10 +68,10 @@ jobs:
           if ($info.sourceCommit -ne $run.head_sha -or $info.version -ne $env:RELEASE_VERSION) { throw 'Candidate source differs from its producing run' }
           python scripts/release_workflow.py compare --version $env:RELEASE_VERSION --other dist
           if ($LASTEXITCODE) { throw 'Candidate package hashes differ' }
-          $predicate = @{format=1;version=$info.version;sourceCommit=$info.sourceCommit;sourceSnapshot=$info.sourceSnapshot;buildRun="https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$runId";windowsZipSha256=$info.windowsZipSha256;sourceZipSha256=$info.sourceZipSha256}
+          $predicate = @{format=2;version=$info.version;sourceCommit=$info.sourceCommit;sourceSnapshot=$info.sourceSnapshot;buildRun="https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$runId";windowsZipSha256=$info.windowsZipSha256;sourceZipSha256=$info.sourceZipSha256;protocolZipSha256=$info.protocolZipSha256}
           $predicate | ConvertTo-Json | Set-Content dist/package-provenance.json -Encoding utf8
           "SOURCE_RUN_ID=$runId" >> $env:GITHUB_ENV
-      - name: Attest the source and Windows archives
+      - name: Attest the Windows, source and protocol archives
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/*.zip
@@ -87,15 +87,17 @@ jobs:
           @"
           Windows binaries for the seven client builds listed in the README.
 
-          Download the Windows ZIP, extract it, then follow Setup in README.md.
+          Download glide-aholic-$env:RELEASE_VERSION-windows.zip, extract it, then follow [Setup](https://github.com/$env:GITHUB_REPOSITORY/blob/$($info.sourceCommit)/README.md#setup).
           Game installations and prepared game data are supplied separately.
+          The protocol ZIP contains the optional packet reference. The source ZIP is for development.
+          SHA256SUMS.txt lists the hashes of all three ZIPs.
           Combat remains experimental.
 
           Native validation is pending. This draft must pass the finalize workflow before publication.
           Candidate workflow run: $env:SOURCE_RUN_ID
           Source commit: $($info.sourceCommit)
           "@ | Set-Content dist/release-notes.md -Encoding utf8
-          $assets = @("dist/glide-aholic-$env:RELEASE_VERSION-windows.zip", "dist/glide-aholic-$env:RELEASE_VERSION-source.zip", "dist/glide-aholic-$env:RELEASE_VERSION-SHA256SUMS.txt")
+          $assets = @("dist/glide-aholic-$env:RELEASE_VERSION-windows.zip", "dist/glide-aholic-$env:RELEASE_VERSION-source.zip", "dist/glide-aholic-$env:RELEASE_VERSION-protocol.zip", "dist/glide-aholic-$env:RELEASE_VERSION-SHA256SUMS.txt")
           $existingText = gh release view $tag --repo $env:GITHUB_REPOSITORY --json databaseId,isDraft,targetCommitish 2>$null
           if ($LASTEXITCODE -eq 0) {
             $existing = $existingText | ConvertFrom-Json
@@ -163,7 +165,7 @@ jobs:
           $info = Get-Content dist/build-info.json -Raw | ConvertFrom-Json
           if ($LASTEXITCODE -or !$release.draft -or $release.target_commitish -ne $info.sourceCommit) { throw 'Draft does not identify the tested candidate' }
           $expected = @{}
-          foreach ($kind in @('windows.zip','source.zip','SHA256SUMS.txt')) { $file = Get-Item -LiteralPath "dist/glide-aholic-$env:RELEASE_VERSION-$kind"; $expected[$file.Name] = $file.Length }
+          foreach ($kind in @('windows.zip','source.zip','protocol.zip','SHA256SUMS.txt')) { $file = Get-Item -LiteralPath "dist/glide-aholic-$env:RELEASE_VERSION-$kind"; $expected[$file.Name] = $file.Length }
           if (@($release.assets).Count -ne $expected.Count) { throw 'Unexpected draft assets' }
           foreach ($asset in $release.assets) { if (!$expected.ContainsKey($asset.name) -or $asset.size -ne $expected[$asset.name]) { throw 'Unexpected draft asset name or size' } }
           gh release download $tag --repo $env:GITHUB_REPOSITORY --dir draft-check
@@ -174,13 +176,15 @@ jobs:
         shell: pwsh
         run: |
           $tag = 'v' + $env:RELEASE_VERSION
+          $info = Get-Content dist/build-info.json -Raw | ConvertFrom-Json
           @"
           Windows binaries for client builds 14075, 14422, 14505, 14812, 49284, 167409 and 204489.
 
-          Download the Windows ZIP, extract it, then follow Setup in README.md. No compilation is required.
+          Download glide-aholic-$env:RELEASE_VERSION-windows.zip, extract it, then follow [Setup](https://github.com/$env:GITHUB_REPOSITORY/blob/$($info.sourceCommit)/README.md#setup). No compilation is required.
           Supply a completed supported game installation separately. NEVER use ArenaNet credentials.
 
-          Includes the corresponding source archive and SHA-256 checksums. Combat remains experimental.
+          Optional downloads: the protocol ZIP for packet documentation, the source ZIP for development.
+          SHA256SUMS.txt lists the hashes of all three ZIPs. Combat remains experimental.
           "@ | Set-Content dist/final-notes.md -Encoding utf8
           gh release edit $tag --repo $env:GITHUB_REPOSITORY --draft=false --prerelease=false --latest --notes-file dist/final-notes.md
           if ($LASTEXITCODE) { throw 'Publication failed' }
