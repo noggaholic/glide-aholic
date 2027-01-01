@@ -2,9 +2,11 @@
 
 | Channel | Direction | ID or path | Packet |
 |---|---|---|---|
-| auth | c2s | [0x0001](auth/c2s/0001.md) | Handshake and login |
-| auth | c2s | [0x0002](auth/c2s/0002.md) | Auth record 0x0002 |
+| auth | c2s | [0x0001](auth/c2s/0001.md) | Handshake |
+| auth | c2s | [0x0002](auth/c2s/0002.md) | Client information |
+| auth | c2s | [0x0003](auth/c2s/0003.md) | Session status request |
 | auth | c2s | [0x0004](auth/c2s/0004.md) | Auth record 0x0004 |
+| auth | c2s | [0x000A](auth/c2s/000a.md) | Login |
 | auth | c2s | [0x000B](auth/c2s/000b.md) | Auth record 0x000B |
 | auth | c2s | [0x000C](auth/c2s/000c.md) | Configuration reply request |
 | auth | c2s | [0x000E](auth/c2s/000e.md) | Auth record 0x000E |
@@ -15,7 +17,6 @@
 | auth | c2s | [0x0022](auth/c2s/0022.md) | Auth record 0x0022 |
 | auth | c2s | [0x0023](auth/c2s/0023.md) | Auth record 0x0023 |
 | auth | c2s | [0x0027](auth/c2s/0027.md) | Auth record 0x0027 |
-| auth | c2s | [0x0400](auth/c2s/0400.md) | Auth record 0x0400 |
 | auth | s2c | [0x0001](auth/s2c/0001.md) | Login handshake prefix |
 | auth | s2c | [0x0002](auth/s2c/0002.md) | Session status |
 | auth | s2c | [0x0004](auth/s2c/0004.md) | Request completion |
