@@ -454,6 +454,7 @@ client/src/string_patch.h
 common/common.vcxproj
 common/include/glide/accounts.h
 common/include/glide/archive.h
+common/include/glide/auth_fields.h
 common/include/glide/bootstrap_runner.h
 common/include/glide/buffer.h
 common/include/glide/builds.h
@@ -1617,7 +1618,9 @@ docs/protocol/167409/sts/s2c/presence-setwatch.md
 docs/protocol/204489/README.md
 docs/protocol/204489/auth/c2s/0001.md
 docs/protocol/204489/auth/c2s/0002.md
+docs/protocol/204489/auth/c2s/0003.md
 docs/protocol/204489/auth/c2s/0004.md
+docs/protocol/204489/auth/c2s/000a.md
 docs/protocol/204489/auth/c2s/000b.md
 docs/protocol/204489/auth/c2s/000c.md
 docs/protocol/204489/auth/c2s/000e.md
@@ -1628,7 +1631,6 @@ docs/protocol/204489/auth/c2s/001d.md
 docs/protocol/204489/auth/c2s/0022.md
 docs/protocol/204489/auth/c2s/0023.md
 docs/protocol/204489/auth/c2s/0027.md
-docs/protocol/204489/auth/c2s/0400.md
 docs/protocol/204489/auth/s2c/0001.md
 docs/protocol/204489/auth/s2c/0002.md
 docs/protocol/204489/auth/s2c/0004.md

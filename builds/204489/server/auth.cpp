@@ -1,21 +1,10 @@
 #include "glide/profile/auth_codec.h"
+#include "glide/auth_fields.h"
 #include <cstring>
 #include "glide/files.h"
 
 namespace glide {
 namespace {
-DecodeStatus Utf16(Reader& reader, size_t limit) {
-    for (size_t i = 0; i <= limit; ++i) {
-        uint16_t value;
-        if (!reader.U16(value))
-            return DecodeStatus::Incomplete;
-        if (!value)
-            return DecodeStatus::Complete;
-        if (i == limit)
-            return DecodeStatus::Malformed;
-    }
-    return DecodeStatus::Malformed;
-}
 class Build204489AuthCodec : public AuthCodec {
     const CharacterCodec* characters_;
 
@@ -198,126 +187,99 @@ class Build204489AuthCodec : public AuthCodec {
         if (!reader.U16(message.id))
             return DecodeStatus::Incomplete;
         DecodeStatus status = DecodeStatus::Complete;
-        size_t fixed = 0;
         switch (message.id) {
+        case 0x0001:
+            status = reader.VarU32(message.handshake);
+            message.action = authenticated ? AuthAction::Control : AuthAction::Handshake;
+            break;
         case 0x0002:
-            fixed = 53;
+            status = ReadAuthFields(reader, {{AuthField::Text, 32}, {AuthField::Text, 32}});
+            message.action = AuthAction::Control;
+            break;
+        case 0x0003:
+            status = ReadAuthFields(reader, {{AuthField::CompactU32, 0}, {AuthField::Raw, 16}});
+            message.action = AuthAction::SessionStatus;
             break;
         case 0x0004:
-            fixed = 115;
+            status = ReadAuthFields(reader, {{AuthField::BytesU8, 96}, {AuthField::Guid, 0}});
+            message.action = AuthAction::Control;
             break;
-        case 0x0400:
-            fixed = 119;
-            break;
-        case 0x0027:
-            fixed = 40;
+        case 0x000a:
+            if (authenticated)
+                return DecodeStatus::Malformed;
+            status = reader.VarU32(message.request);
+            if (status != DecodeStatus::Complete)
+                return status;
+            if (!reader.Bytes(32, message.identity))
+                return DecodeStatus::Incomplete;
+            status = ReadAuthFields(reader, {{AuthField::Text, 64}, {AuthField::Text, 28}});
+            message.action = AuthAction::LoginWithHandshake;
             break;
         case 0x000b:
         case 0x0022:
-            fixed = 3;
+            status = ReadAuthFields(reader, {{AuthField::CompactU32, 0}});
+            message.action = AuthAction::Control;
             break;
+        case 0x000c:
         case 0x000e:
-            fixed = 6;
-            break;
-        case 0x0023:
-            fixed = 2;
-            break;
-        case 0x0019:
+        case 0x0027:
             status = reader.VarU32(message.request);
-            break;
-        case 0x0001:
-            status = reader.VarU32(message.handshake);
             if (status != DecodeStatus::Complete)
                 return status;
-            if (!authenticated) {
-                uint16_t loginId;
-                if (!reader.U16(loginId))
-                    return DecodeStatus::Incomplete;
-                if (loginId != 0x000a)
-                    return DecodeStatus::Malformed;
-                status = reader.VarU32(message.request);
-                if (status != DecodeStatus::Complete)
-                    return status;
-                if (!reader.Bytes(32, message.identity))
-                    return DecodeStatus::Incomplete;
-                status = Utf16(reader, 64);
-                if (status != DecodeStatus::Complete)
-                    return status;
-                status = Utf16(reader, 28);
-            }
+            if (message.id == 0x000c)
+                status = ReadAuthFields(reader, {{AuthField::BytesU16, 4096}});
+            else if (message.id == 0x000e)
+                status = ReadAuthFields(reader, {{AuthField::CompactU32, 0}, {AuthField::U8, 0}});
+            else
+                status = ReadAuthFields(reader, {{AuthField::CompactU32, 0},
+                                                 {AuthField::CompactU32, 0},
+                                                 {AuthField::CompactU32, 0},
+                                                 {AuthField::CompactU32, 0},
+                                                 {AuthField::F32, 0},
+                                                 {AuthField::F32, 0},
+                                                 {AuthField::F32, 0},
+                                                 {AuthField::Raw, 16}});
+            message.action = AuthAction::Reply;
             break;
         case 0x0014:
         case 0x0016: {
             status = reader.VarU32(message.request);
             if (status != DecodeStatus::Complete)
                 return status;
-            const size_t begin = reader.Position();
-            status = Utf16(reader, message.id == 20 ? 19 : 20);
+            std::wstring name;
+            status = ReadAuthText(reader, 20, &name);
             if (status != DecodeStatus::Complete)
                 return status;
-            std::wstring name;
-            for (size_t at = begin; at + 2 < reader.Position(); at += 2)
-                name += static_cast<wchar_t>(input.data[at] | (static_cast<unsigned>(input.data[at + 1]) << 8));
             if (!WideToUtf8(name, message.characterName))
                 return DecodeStatus::Malformed;
+            message.action = message.id == 0x0014 ? AuthAction::DeleteCharacter : AuthAction::SelectCharacter;
             break;
         }
-        case 0x001d: {
+        case 0x0019:
             status = reader.VarU32(message.request);
-            if (status != DecodeStatus::Complete)
-                return status;
+            message.action = AuthAction::CharacterList;
+            break;
+        case 0x001d: {
             uint32_t ignored;
-            uint32_t* fields[] = {&message.route, &ignored, &message.map, &ignored, &message.context};
+            uint32_t* fields[] = {&message.request, &message.route, &ignored, &message.map, &ignored, &message.context};
             for (auto* field : fields) {
                 status = reader.VarU32(*field);
                 if (status != DecodeStatus::Complete)
                     return status;
             }
-            ByteView guid;
-            if (!reader.Bytes(16, guid))
-                return DecodeStatus::Incomplete;
+            status = ReadAuthFields(reader, {{AuthField::Guid, 0}});
+            message.action = AuthAction::Assignment;
             break;
         }
-        case 0x000c: {
-            status = reader.VarU32(message.request);
-            if (status != DecodeStatus::Complete)
-                return status;
-            uint16_t length;
-            ByteView blob;
-            if (!reader.U16(length) || !reader.Bytes(length, blob))
-                return DecodeStatus::Incomplete;
+        case 0x0023:
+            message.action = AuthAction::Control;
             break;
-        }
         default:
             return DecodeStatus::Unknown;
         }
         if (status != DecodeStatus::Complete)
             return status;
-        if (fixed && input.size < fixed)
-            return DecodeStatus::Incomplete;
-        if (message.id == 14 || message.id == 39) {
-            // The native fixed records begin with a compact request ID.
-            Reader fields(ByteView(input.data + 2, fixed - 2));
-            if (fields.VarU32(message.request) != DecodeStatus::Complete)
-                return DecodeStatus::Malformed;
-        }
-        message.consumed = fixed ? fixed : reader.Position();
-        if (message.id == 1)
-            message.action = authenticated ? AuthAction::Control : AuthAction::Login;
-        else if (message.id == 2)
-            message.action = AuthAction::SessionStatus;
-        else if (message.id == 20)
-            message.action = AuthAction::DeleteCharacter;
-        else if (message.id == 22)
-            message.action = AuthAction::SelectCharacter;
-        else if (message.id == 25)
-            message.action = AuthAction::CharacterList;
-        else if (message.id == 29)
-            message.action = AuthAction::Assignment;
-        else if (message.id == 12 || message.id == 14 || message.id == 39)
-            message.action = AuthAction::Reply;
-        else if (message.id == 4 || message.id == 0x400 || message.id == 11 || message.id == 34 || message.id == 35)
-            message.action = AuthAction::Control;
+        message.consumed = reader.Position();
         out = message;
         return DecodeStatus::Complete;
     }

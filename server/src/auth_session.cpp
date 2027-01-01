@@ -301,6 +301,8 @@ void RunMsgConn(Server& server, Socket& socket, uint64_t owner, ByteView initial
     const auto& auth = server.Auth();
     Buffer input;
     std::shared_ptr<const LoginSession> session;
+    bool awaitingLogin = false;
+    uint32_t handshake = 0;
     for (;;) {
         AuthMessage message;
         const auto status = auth.Decode(input.View(), session != nullptr, message);
@@ -317,7 +319,7 @@ void RunMsgConn(Server& server, Socket& socket, uint64_t owner, ByteView initial
                 return;
             continue;
         }
-        if (status != DecodeStatus::Complete) {
+        if (status != DecodeStatus::Complete || !message.consumed || message.consumed > input.Size()) {
             Reader head(input.View());
             uint16_t id = 0;
             head.U16(id);
@@ -329,7 +331,30 @@ void RunMsgConn(Server& server, Socket& socket, uint64_t owner, ByteView initial
             server.Logger().Write("auth", diagnostic);
             return;
         }
-        if (message.action == AuthAction::Login) {
+        if (server.Verbose()) {
+            char diagnostic[144];
+            std::snprintf(diagnostic, sizeof(diagnostic),
+                          "Decoded message id=0x%04x bytes=%u buffered=%u authenticated=%u",
+                          static_cast<unsigned>(message.id), static_cast<unsigned>(message.consumed),
+                          static_cast<unsigned>(input.Size()), session ? 1u : 0u);
+            server.Logger().Write("auth", diagnostic);
+        }
+        if (awaitingLogin && message.action != AuthAction::LoginWithHandshake) {
+            server.Logger().Write("auth", "Expected login message after handshake; connection closed");
+            return;
+        }
+        if (message.action == AuthAction::Handshake) {
+            if (session)
+                return;
+            handshake = message.handshake;
+            awaitingLogin = true;
+        } else if (message.action == AuthAction::Login || message.action == AuthAction::LoginWithHandshake) {
+            if (session || (message.action == AuthAction::LoginWithHandshake && !awaitingLogin)) {
+                server.Logger().Write("auth", "Unexpected login message; connection closed");
+                return;
+            }
+            const uint32_t loginHandshake = awaitingLogin ? handshake : message.handshake;
+            awaitingLogin = false;
             session = server.ClaimAuthIdentity(owner, message.identity);
             if (!session) {
                 server.Logger().Write("auth", "No unique pending login authorization");
@@ -343,7 +368,7 @@ void RunMsgConn(Server& server, Socket& socket, uint64_t owner, ByteView initial
             const auto now = std::time(nullptr);
             const uint32_t seconds = now > 946684800 ? static_cast<uint32_t>(now - 946684800) : 0;
             std::vector<Buffer> frames;
-            if (!auth.Login(account, message.handshake, message.request, GetTickCount(), seconds, frames)) {
+            if (!auth.Login(account, loginHandshake, message.request, GetTickCount(), seconds, frames)) {
                 server.Logger().Write("auth", "Cannot encode saved characters for this client");
                 return;
             }

@@ -14,7 +14,9 @@ enum class AuthAction {
     SelectCharacter,
     DeleteCharacter,
     CharacterList,
-    Assignment
+    Assignment,
+    Handshake,
+    LoginWithHandshake
 };
 struct AuthMessage {
     uint16_t id = 0;
